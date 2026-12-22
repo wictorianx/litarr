@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # KickArr v1 — upload_one.sh
 # Picks a downloaded/uploading VOD, chunks it (1900 MiB slices via dd),
-# uploads each chunk via the C MTProto binary (streams from stdin),
+# uploads each chunk via the C MTProto binary (streams the chunk from stdin),
 # records message_id in manifest.
 # States: downloading -> uploading -> uploaded (then done.log + rm raw).
 set -euo pipefail
@@ -98,8 +98,8 @@ for (( n=0; n<total_chunks; n++ )); do
   chunk_size_bytes=$(stat -c%s "$part_file")
   chunk_sha=$(sha256sum "$part_file" | awk '{print $1}')
 
-  # Upload via Telethon one-shot CLI.
-  if ! msg_id="$("$TG_UPLOAD" "$part_file" --chat "$TG_CHAT_ID" \
+  # Upload via C MTProto binary, streaming the chunk from stdin.
+  if ! msg_id="$(cat "$part_file" | "$TG_UPLOAD" -c "$TG_CHAT_ID" \
         --caption "KickArr vod=$target_id part $part_num/$total_chunks")"; then
     echo "[$(now_ts)] upload failed chunk $part_num vod=$target_id (check FLOOD_WAIT)" >> "$FAIL_LOG"
     uploaded_all=0
