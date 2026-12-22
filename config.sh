@@ -29,7 +29,7 @@ CHUNK_SIZE_MIB="${CHUNK_SIZE_MIB:-1900}"   # stay under 2 GB Telegram cap
 
 # --- Kick streamers to discover (space separated) ---------------------------
 # TODO: e.g. STREAMERS="xqc pokimane"
-STREAMERS="${STREAMERS:-}"
+STREAMERS="${STREAMERS:-purplebixi}"
 
 # Ensure directories exist
 mkdir -p "$STORAGE_DIR" "$CHUNKS_DIR" "$LOCKS_DIR"
