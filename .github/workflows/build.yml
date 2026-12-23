@@ -21,7 +21,7 @@ jobs:
             dpkg_arch: arm64
           - name: x64
             cc: gcc
-            arch: x86_64
+            arch: x64
 
     steps:
       - uses: actions/checkout@v4
