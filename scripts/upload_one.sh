@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # litarr — upload_one.sh (stream mode, no disk)
-# Streams a Kick VOD directly from yt-dlp into Telegram via Bot API sendDocument.
+# Streams a Kick VOD directly from yt-dlp into Telegram Bot API sendDocument.
+# Handles both "queued" (stream direct from URL) and "downloaded" (legacy).
 # No raw file is staged to disk. No chunks. One Telegram message per VOD.
-# State: downloaded -> uploading -> uploaded.
+# State: queued/downloaded -> uploading -> uploaded.
 set -euo pipefail
 
 source "$(dirname "$0")/../config.sh"
@@ -32,7 +33,7 @@ with open('$MANIFEST') as f:
             d = json.loads(line)
         except Exception:
             continue
-        if d.get('state') == 'downloaded':
+        if d.get('state') in ('queued', 'downloaded'):
             print(d['id'])
             print(d['url'])
             sys.exit(0)
@@ -73,7 +74,8 @@ with open(path, 'w') as f:
 " "$m_url" "$new_state" "$ts"
 }
 
-# Find first VOD in state downloaded.
+# Find first VOD in state queued or downloaded, but skip if this vod_id
+# already has an "uploaded" entry in the manifest (Kick re-issues signed URLs).
 target_info="$(read_target || true)"
 if [[ -z "$target_info" ]]; then
   echo "[$(now_ts)] nothing to upload"
@@ -82,6 +84,27 @@ fi
 
 vod_id="$(printf '%s' "$target_info" | head -1)"
 target_url="$(printf '%s' "$target_info" | tail -1)"
+
+# Skip if this vod_id is already fully uploaded.
+already_uploaded=$(python3 -c "
+import json
+with open('$MANIFEST') as f:
+    for line in f:
+        try:
+            d = json.loads(line.strip())
+        except Exception:
+            continue
+        if d.get('id') == '$vod_id' and d.get('state') == 'uploaded':
+            print('yes'); break
+    else:
+        print('no')
+")
+if [[ "$already_uploaded" == "yes" ]]; then
+  echo "[$(now_ts)] skip vod=$vod_id already uploaded"
+  # Move this queued entry to failed to avoid reprocessing
+  set_manifest_state "$target_url" "failed" "$(now_ts)"
+  exit 0
+fi
 
 # Validate credentials (Bot API token + chat id).
 if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_CHAT_ID:-}" ]]; then

@@ -31,8 +31,8 @@ MIN_FREE_GB="${MIN_FREE_GB:-2}"
 CHUNK_SIZE_MIB="${CHUNK_SIZE_MIB:-1900}"   # stay under 2 GB Telegram cap
 
 # --- Kick streamers to discover (space separated) ---------------------------
-# TODO: e.g. STREAMERS="xqc pokimane"
-STREAMERS="${STREAMERS:-purplebixi}"
+# TODO: e.g. STREAMERS="xqc pokimane trainwreckstv ihateeverything"
+STREAMERS="${STREAMERS:-purplebixi xqc trainwreckstv}"
 
 # --- Distributed settings (Tailscale-first) ---------------------------------
 # This node's role: "orchestrator" or "worker"
