@@ -81,6 +81,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._run(os.path.join(SCRIPTS_DIR, "upload_one.sh"))
         elif path == "/command/purge":
             self._purge_expired()
+        elif path == "/command/recover":
+            self._recover_orphans()
         else:
             self._send(404, json.dumps({"error": "not found"}))
 
@@ -253,6 +255,63 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f.write(l + "\n")
 
         self._send(200, json.dumps({"ok": True, "purged": purged}))
+
+    # ---- Recover orphaned claimed tasks (worker died mid-upload) ----
+    def _recover_orphans(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(length) if length else b"{}"
+            data = json.loads(body) if body else {}
+        except Exception:
+            data = {}
+
+        stale_min = int(data.get("stale_min", os.environ.get("CLAIM_STALE_MIN", "10")))
+        now_str = now_iso()
+        now_dt = datetime.fromisoformat(now_str.replace("Z", "+00:00"))
+
+        if not os.path.exists(MANIFEST):
+            self._send(200, json.dumps({"ok": True, "recovered": 0}))
+            return
+
+        raw_lines = []
+        with open(MANIFEST) as f:
+            raw_lines = [l.rstrip("\n") for l in f if l.strip()]
+
+        parsed = []
+        for line in raw_lines:
+            try:
+                parsed.append(json.loads(line))
+            except Exception:
+                parsed.append(None)
+
+        recovered = 0
+        out_lines = []
+        for i, d in enumerate(parsed):
+            if d is None:
+                out_lines.append(raw_lines[i])
+                continue
+
+            if d.get("state") == "claimed":
+                claimed_at = d.get("claimed_at")
+                if claimed_at:
+                    try:
+                        claimed_dt = datetime.fromisoformat(claimed_at.replace("Z", "+00:00"))
+                        if (now_dt - claimed_dt).total_seconds() > stale_min * 60:
+                            d["state"] = "queued"
+                            d.pop("claimed_by", None)
+                            d.pop("claimed_at", None)
+                            d["updated_at"] = now_str
+                            recovered += 1
+                    except Exception:
+                        pass
+
+            out_lines.append(json.dumps(d))
+
+        with open(MANIFEST, "w") as f:
+            for l in out_lines:
+                f.write(l + "\n")
+
+        self._send(200, json.dumps({"ok": True, "recovered": recovered}))
 
     def _run(self, script):
         try:

@@ -89,11 +89,21 @@ while IFS= read -r streamer; do
     vod_id="$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
     vod_url="$(printf '%s' "$line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
     vod_state="$(printf '%s' "$line" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')"
-    is_live="$(printf '%s' "$line" | sed -n 's/.*"is_live":"\([^"]*\)".*/\1/p')"
+    is_live_addon="$(printf '%s' "$line" | sed -n 's/.*"is_live":"\([^"]*\)".*/\1/p')"
 
     [[ -z "$vod_url" ]] && continue
 
     # Skip live VODs mid-stream.
+    # 1. Trust kick_discover's is_life flag if present.
+    # 2. Fallback: probe with yt-dlp --print is_live (adds ~1-2s per URL but prevents mid-stream uploads).
+    is_live="$is_live_addon"
+    if [[ -z "$is_live" || "$is_live" != "true" ]]; then
+      probe="$(yt-dlp --no-playlist --print is_live --quiet "$vod_url" 2>/dev/null || true)"
+      if [[ "$probe" == "True" || "$probe" == "true" ]]; then
+        is_live="true"
+      fi
+    fi
+
     if [[ "$is_live" == "true" ]]; then
       echo "[$(now_ts)] skip live vod=$vod_id streamer=$streamer"
       continue
