@@ -1,21 +1,26 @@
 # litarr — project progress
 
 ## What it is
-Minimal MTProto (Telegram) client in C (`c/tg_upload_stream.c`). Streams a file from stdin to Telegram via `saveBigFilePart`, sends a document message, prints the resulting `message_id`. Upload backend for KickArr.
+Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The core only handles config, scheduling/triggers, routing, health checks, and auth/secrets. Actual work is done by swappable, self-contained add-ons (local or remote over Tailscale/HTTP/Unix socket) speaking a simple contract (stdin/stdout JSON, HTTP, or Unix socket).
+
+## Add-ons
+- `tg_upload_stream` (C, `c/tg_upload_stream.c`) — Telegram MTProto uploader add-on. Streams stdin to Telegram via `saveBigFilePart`, prints `message_id`. **Candidate for its own repo** (user proposal) so engine and uploader evolve independently.
+- `orchestrator/` — KickArr orchestration (assign, discover, report)
 
 ## Current state (2026-12-23)
 
 **Done**
+- Core routing/scheduling scaffolding in `orchestrator/`
 - `c/tg_upload_stream.c` — ~940 lines, OpenSSL + sockets only
-- `.github/workflows/build.yml` — CI cross-compiles `arm64` and `x64`, auto-releases on push/tags
+- `.github/workflows/build.yml` — CI cross-compiles `arm64` and `x64`, auto-releases on push/tags (fixed x64 artifact naming)
 - `scripts/download.sh`, `discover.sh`, `upload_one.sh`, `download_one.sh`, `cleanup.sh`
 - `config.sh` (runtime config, gitignored — not committed)
-- `orchestrator/` — KickArr orchestration (assign, discover, report)
 - `README.md` — build, run, release instructions
-- `bin/`, `config.sh`, logs, `*.session` gitignored
+- `progress.md` — this file
 
 **In progress / not yet done**
-- No `AGENTS.md` yet (agent-facing working conventions missing)
+- Split `tg_upload_stream` into its own repository (proposed)
+- Add `AGENTS.md` for litarr (agent-facing conventions missing)
 - 32-bit ARM (armv7l/armv6) not supported by download script
 - `c/keys` needs Telegram MTProto server PEM keys (`dc1.pem` … `dc5.pem`) — not in repo
 
@@ -25,9 +30,10 @@ Minimal MTProto (Telegram) client in C (`c/tg_upload_stream.c`). Streams a file 
 - ARMv7 build matrix was dropped (native x64 only for local builds; CI still cross-compiles)
 
 ## Next steps
-1. Add `AGENTS.md` (build/test/run commands, conventions, where to add keys)
-2. Consider adding a minimal smoke test or example usage
-3. Wire litarr into KickArr upload flow (if not already)
+1. Create separate repo for `tg_upload_stream` uploader add-on
+2. Add `AGENTS.md` for litarr
+3. Consider adding a minimal smoke test or example usage
+4. Wire litarr into KickArr upload flow (if not already)
 
 ## Related
 - `../KickArr` — Python archiver that consumes this uploader
