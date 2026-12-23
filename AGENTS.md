@@ -44,16 +44,47 @@ litarr/
 
 - **No resident processes.** Cron calls scripts; each runs once and exits. Use `flock` on every script to prevent overlapping runs.
 - **Atomic state changes.** Write to a temp file, then `mv` into place. Never append directly to shared state files without a lock.
-- **Plain-text state only.** `queue.txt`, `done.log`, `fail.log`, `manifest.jsonl` — no SQLite, no web UI.
-- **Secrets never committed.** `config.sh` is gitignored. Populate it locally with `TG_CHAT_ID`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`.
-- **Fail containment.** If a script or add-on fails, only that job fails. Log to `fail.log`, leave the item in queue for retry.
+- **Plain-text state only.** `queue.txt`, `done.log`, `fail.log`, `manifest.jsonl` — no SQLite, no web UI. State is JSON Lines in `manifest.jsonl`.
+- **Secrets never committed.** `config.sh` is gitignored. Populate it locally with `TG_CHAT_ID`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+- **Fail containment.** If a script or add-on fails, only that job fails. Log to `fail.log`, leave the item in queue for retry (bounded by retry tokens).
+
+## Manifest schema (JSONL)
+
+Each line in `manifest.jsonl` is one VOD task:
+
+```json
+{
+  "id": "<vod_id>",
+  "url": "<signed_kick_url>",
+  "state": "queued|claimed|uploading|uploaded|failed|purged",
+  "streamer": "<kick_streamer>",
+  "priority": <int>,           // higher = uploaded first
+  "retry_count": <int>,
+  "retry_tokens": <int>,       // token bucket, refills hourly
+  "last_attempt": "<iso8601>",
+  "tokens_reset_at": "<iso8601>",
+  "parts": [{"index": N, "size": N, "message_id": N, "uploaded_at": "..."}],
+  "created_at": "<iso8601>",
+  "updated_at": "<iso8601>",
+  "expires_at": "<iso8601>"   // 30 days from creation (kick deletes VODs)
+}
+```
 
 ## Distributed conventions
 
 - **No central database.** Every node keeps a local copy of the plain-text state files (`manifest.jsonl`, `done.log`, `fail.log`, `queue.txt`). The leader replicates them to followers via `distributed/sync_state.sh` (rsync over Tailscale). This is the "DB backup" — if the orchestrator dies, any worker has the full state.
 - **Leader election.** `distributed/elect_leader.sh` picks the responsive node with the lowest `NODE_PRIORITY_*` from `config.sh`. All nodes compute the same leader because they share the same config. No daemon, no consensus algorithm — just priority + HTTP reachability over Tailscale.
 - **Heartbeat.** The leader touches `.locks/leader.heartbeat` via `distributed/heartbeat.sh` (cron). Workers treat a stale heartbeat (> `HEARTBEAT_STALE_MIN`) as "leader dead" and re-elect.
-- **Task claiming.** Workers call `distributed/claim_task.sh`, which POSTs to the orchestrator's `node_api` `/command/claim_task` endpoint over Tailscale HTTP (no SSH).
+- **Distributed locks (no shared disk).** `flock` only works locally. The leader owns the queue via `node_api` `/command/claim_task` over Tailscale HTTP:
+  1. Worker POSTs to `http://<leader>:8080/command/claim_task` with `{"worker":"<name>"}`.
+  2. Leader atomically picks the highest-priority task (failed with tokens first, then queued), marks it `claimed` with `claimed_by` + `claimed_at`, returns the task JSON.
+  3. Leader rewrites `manifest.jsonl` with refilled hourly tokens + any expired tasks purged.
+  4. Worker runs the task; on completion reports back via `/command/upload` or direct manifest write.
+  5. If a worker dies, orphaned `claimed` tasks are not auto-reclaimed in v1 — the leader's `/command/purge` or next claim cycle can reset them.
+- **Task claiming priority.** Failed tasks with `retry_tokens > 0` and age < `MAX_AGE_DAYS` jump ahead of new `queued` tasks. Within each tier, higher `priority` wins.
+- **Rate limiting.** Each task starts with `RETRY_TOKENS_PER_HOUR` tokens (default 5). One token consumed per upload attempt. Tokens refill to full at the top of each hour. Tasks with 0 tokens wait until next hour.
+- **Expiry.** Tasks older than `MAX_AGE_DAYS` (default 30) are marked `purged` — kick deletes VODs after ~30 days, so retrying is pointless.
+- **Parts resume.** `parts` array tracks uploaded chunks. If a client dies mid-upload, the manifest records which `message_id`s were sent. On resume, skip already-uploaded parts.
 - **Any DB.** The "database" is just files. Point `MANIFEST`, `DONE_LOG`, `FAIL_LOG`, `QUEUE_FILE` at any paths in `config.sh` and the same scripts work. Swap the storage backend by changing config, not code.
 
 ## How add-ons integrate

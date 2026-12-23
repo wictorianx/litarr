@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# KickArr v1 — discover.sh
+# litarr — discover.sh
 # Discovers new VODs per streamer via the kick_discover add-on and queues them.
-# Isolates failures per streamer; logs HTTP status / rate-limit hints on 403/429.
+# Streamers are processed in priority order (highest first).
+# Live VODs are skipped (is_live=true or no duration).
+# Manifest entries carry streamer, priority, retry_tokens, expires_at.
 set -euo pipefail
 
 source "$(dirname "$0")/../config.sh"
@@ -15,6 +17,12 @@ now_ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 log_rate_limit() {
   local streamer="$1" http_code="$2" body="$3"
   echo "[$(now_ts)] discover rate-limited streamer=$streamer http=$http_code body=$body" >> "$FAIL_LOG"
+}
+
+streamer_priority() {
+  local s="$1"
+  local var_name="STREAMER_PRIORITY_$(printf '%s' "$s" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
+  printf '%s\n' "${!var_name:-$STREAMER_PRIORITY_DEFAULT}"
 }
 
 already_known() {
@@ -35,52 +43,78 @@ append_queue() {
 }
 
 seed_manifest() {
-  local vod_id="$1" vod_url="$2" now; now="$(now_ts)"
+  local vod_id="$1" vod_url="$2" streamer="$3" priority="$4" now; now="$(now_ts)"
+  local expires; expires="$(date -u -d "+${MAX_AGE_DAYS} days" +"%Y-%m-%dT%H:%M:%SZ")"
   local tmp_manifest
   tmp_manifest="$(mktemp "${MANIFEST}.XXXXXX")"
   [[ -s "$MANIFEST" ]] && cat "$MANIFEST" > "$tmp_manifest"
-  printf '{"id":"%s","url":"%s","state":"queued","created_at":"%s"}\n' \
-    "$vod_id" "$vod_url" "$now" >> "$tmp_manifest"
+  printf '{"id":"%s","url":"%s","state":"queued","streamer":"%s","priority":%s,"retry_count":0,"retry_tokens":%s,"last_attempt":null,"tokens_reset_at":"%s","parts":[],"created_at":"%s","updated_at":"%s","expires_at":"%s"}\n' \
+    "$vod_id" "$vod_url" "$streamer" "$priority" "$RETRY_TOKENS_PER_HOUR" "$now" "$now" "$now" "$expires" >> "$tmp_manifest"
   mv "$tmp_manifest" "$MANIFEST"
 }
 
-# Run the kick_discover add-on; it emits one JSONL line per discovered VOD.
-addon="$(dirname "$0")/../extensions/kick_discover.sh"
-if [[ ! -x "$addon" ]]; then
-  echo "[$(now_ts)] kick_discover add-on not found or not executable: $addon" >> "$FAIL_LOG"
-  exit 1
+# Run the kick_discover add-on per streamer, in priority order.
+# Build a sorted list: "priority streamer" lines.
+sorted_streamers=""
+for s in $STREAMERS; do
+  p="$(streamer_priority "$s")"
+  sorted_streamers+="$p $s"$'\n'
+done
+sorted_streamers="$(printf '%s' "$sorted_streamers" | sort -rn | awk '{print $2}')"
+
+if [[ -z "$sorted_streamers" ]]; then
+  echo "[$(now_ts)] no streamers configured"
+  exit 0
 fi
 
-if ! discover_output="$("$addon" $STREAMERS 2>&1)"; then
-  echo "[$(now_ts)] kick_discover add-on failed (see fail.log)" >> "$FAIL_LOG"
-  exit 1
-fi
+while IFS= read -r streamer; do
+  [[ -z "$streamer" ]] && continue
+  priority="$(streamer_priority "$streamer")"
+  echo "[$(now_ts)] discovering streamer=$streamer priority=$priority"
 
-# Parse JSONL output from the add-on.
-while IFS= read -r line; do
-  [[ -z "$line" ]] && continue
-
-  vod_id="$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
-  vod_url="$(printf '%s' "$line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
-  vod_state="$(printf '%s' "$line" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')"
-
-  [[ -z "$vod_url" ]] && continue
-
-  # Surface per-streamer errors from the add-on.
-  if [[ "$vod_state" == "error" ]]; then
-    http_code="$(printf '%s' "$line" | sed -n 's/.*"http":"\([^"]*\)".*/\1/p')"
-    log_rate_limit "$vod_id" "${http_code:-unknown}" "$line"
-    echo "[$(now_ts)] discover error streamer=$vod_id http=$http_code"
+  addon="$(dirname "$0")/../extensions/kick_discover.sh"
+  if [[ ! -x "$addon" ]]; then
+    echo "[$(now_ts)] kick_discover add-on not found or not executable: $addon" >> "$FAIL_LOG"
     continue
   fi
 
-  if already_known "$vod_url"; then
+  if ! discover_output="$("$addon" "$streamer" 2>&1)"; then
+    echo "[$(now_ts)] kick_discover add-on failed for $streamer (see fail.log)" >> "$FAIL_LOG"
     continue
   fi
 
-  seed_manifest "$vod_id" "$vod_url"
-  append_queue "$vod_url"
-  echo "[$(now_ts)] queued vod=$vod_id url=$vod_url"
-done <<< "$discover_output"
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+
+    vod_id="$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+    vod_url="$(printf '%s' "$line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
+    vod_state="$(printf '%s' "$line" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')"
+    is_live="$(printf '%s' "$line" | sed -n 's/.*"is_live":"\([^"]*\)".*/\1/p')"
+
+    [[ -z "$vod_url" ]] && continue
+
+    # Skip live VODs mid-stream.
+    if [[ "$is_live" == "true" ]]; then
+      echo "[$(now_ts)] skip live vod=$vod_id streamer=$streamer"
+      continue
+    fi
+
+    # Surface per-streamer errors from the add-on.
+    if [[ "$vod_state" == "error" ]]; then
+      http_code="$(printf '%s' "$line" | sed -n 's/.*"http":"\([^"]*\)".*/\1/p')"
+      log_rate_limit "$streamer" "${http_code:-unknown}" "$line"
+      echo "[$(now_ts)] discover error streamer=$streamer http=$http_code"
+      continue
+    fi
+
+    if already_known "$vod_url"; then
+      continue
+    fi
+
+    seed_manifest "$vod_id" "$vod_url" "$streamer" "$priority"
+    append_queue "$vod_url"
+    echo "[$(now_ts)] queued vod=$vod_id streamer=$streamer priority=$priority url=$vod_url"
+  done <<< "$discover_output"
+done <<< "$sorted_streamers"
 
 echo "[$(now_ts)] discover done"

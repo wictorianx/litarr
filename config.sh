@@ -34,6 +34,16 @@ CHUNK_SIZE_MIB="${CHUNK_SIZE_MIB:-1900}"   # stay under 2 GB Telegram cap
 # TODO: e.g. STREAMERS="xqc pokimane trainwreckstv ihateeverything"
 STREAMERS="${STREAMERS:-purplebixi xqc trainwreckstv}"
 
+# --- Streamer priority (higher number = discovered/uploaded first) ----------
+# Format: STREAMER_PRIORITY_<STREAMER>=<int>   e.g. STREAMER_PRIORITY_XQC=90
+STREAMER_PRIORITY_DEFAULT="${STREAMER_PRIORITY_DEFAULT:-50}"
+
+# --- Retry / rate limiting ----------------------------------------------------
+# Max retry attempts per hour per task (token bucket refills on the hour).
+RETRY_TOKENS_PER_HOUR="${RETRY_TOKENS_PER_HOUR:-5}"
+# Purge tasks older than this many days (kick deletes VODs after ~30 days).
+MAX_AGE_DAYS="${MAX_AGE_DAYS:-30}"
+
 # --- Distributed settings (Tailscale-first) ---------------------------------
 # This node's role: "orchestrator" or "worker"
 KICKARR_ROLE="${KICKARR_ROLE:-orchestrator}"
