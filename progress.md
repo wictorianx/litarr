@@ -20,10 +20,10 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 - `config.sh` (runtime config, gitignored — not committed)
 - `README.md` — engine-focused docs, add-on reference
 - `progress.md` — this file
+- `AGENTS.md` — agent-facing working guide ✅
 - Split `tg_upload_stream` into its own repository ✅
 
 **In progress / not yet done**
-- Add `AGENTS.md` for litarr (agent-facing conventions missing)
 - 32-bit ARM (armv7l/armv6) not supported by tg_upload_stream download script
 - `c/keys` needs Telegram MTProto server PEM keys (`dc1.pem` … `dc5.pem`) — not in repo (lives in tg_upload_stream consumer setup)
 
