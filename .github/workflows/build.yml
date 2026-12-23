@@ -36,6 +36,7 @@ jobs:
 
       - name: Build ${{ matrix.name }}
         run: |
+          mkdir -p bin
           ${{ matrix.cc }} -O2 -Wall \
             -I/usr/include/${{ matrix.triplet }} \
             -L/usr/lib/${{ matrix.triplet }} \
