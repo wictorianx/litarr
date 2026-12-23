@@ -18,12 +18,14 @@ for streamer in "${streamers[@]}"; do
   [[ -z "$streamer" ]] && continue
   echo "[$(now_ts)] kick_discover streamer=$streamer" >&2
 
-  if ! output="$(yt-dlp --flat-playlist --print id --print url \
-        "https://kick.com/$streamer" 2>&1)"; then
-    http_code="$(printf '%s' "$output" | grep -oE 'HTTP Error [0-9]{3}' | head -n1 | awk '{print $3}' || true)"
+  err_file="$(mktemp)"
+  if ! stdout_data="$(yt-dlp --flat-playlist --print id --print url \
+        "https://kick.com/$streamer" 2>"$err_file")"; then
+    http_code="$(grep -oE 'HTTP Error [0-9]{3}' "$err_file" | head -n1 | awk '{print $3}' || true)"
     echo "[$(now_ts)] kick_discover failed streamer=$streamer http=${http_code:-unknown}" >&2
     printf '{"streamer":"%s","state":"error","http":"%s","discovered_at":"%s"}\n' \
       "$streamer" "${http_code:-unknown}" "$(now_ts)"
+    rm -f "$err_file"
     continue
   fi
 
@@ -32,7 +34,8 @@ for streamer in "${streamers[@]}"; do
     ids+=("$line")
     IFS= read -r next || break
     urls+=("$next")
-  done <<< "$output"
+  done <<< "$stdout_data"
+  rm -f "$err_file"
 
   for i in "${!urls[@]}"; do
     vod_id="${ids[$i]}"

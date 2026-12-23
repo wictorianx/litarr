@@ -41,10 +41,8 @@ if [[ -z "$url" ]]; then
   exit 0
 fi
 
-# Derive vod id from URL (last path segment, strip query/fragment).
-vod_id="${url##*/}"
-vod_id="${vod_id%%\?*}"
-vod_id="${vod_id%%\#*}"
+# Derive a short vod id from the URL hash (Kick URLs are pathologically long).
+vod_id="$(printf '%s' "$url" | sha256sum | cut -c1-16)"
 
 raw_file="$STORAGE_DIR/vod_$vod_id"
 

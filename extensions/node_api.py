@@ -60,6 +60,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._run(os.path.join(DISTRIBUTED_DIR, "sync_state.sh"))
         elif path == "/command/cleanup":
             self._run(os.path.join(SCRIPTS_DIR, "cleanup.sh"))
+        elif path == "/command/download":
+            self._run(os.path.join(SCRIPTS_DIR, "download_one.sh"))
         elif path == "/command/discover":
             self._run(os.path.join(SCRIPTS_DIR, "discover.sh"))
         elif path == "/command/upload":
