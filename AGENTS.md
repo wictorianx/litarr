@@ -1,0 +1,89 @@
+# litarr — AGENTS.md
+
+Agent-facing working guide for the litarr engine core. If you're here to modify litarr, read this first.
+
+## What litarr is
+
+Thin, modular, distributed add-on engine. The core does **not** do the actual work — it handles config, scheduling/triggers, routing, health checks, and auth/secrets, then routes jobs to swappable add-ons.
+
+Add-ons are separate repositories. The example add-on is `wictorianx/tg_upload_stream` (C MTProto Telegram uploader). Litarr does not bundle add-on binaries.
+
+## Repo layout
+
+```
+litarr/
+├── scripts/
+│   ├── discover.sh       # Kick streamer discovery → queues VOD URLs
+│   ├── download_one.sh   # Claim + download one queued VOD via yt-dlp
+│   ├── upload_one.sh     # Chunk + upload via an add-on binary (tg_upload_stream)
+│   └── cleanup.sh        # Prune orphan chunks, rotate logs
+├── config.sh             # Runtime config (gitignored — never committed)
+├── orchestrator/         # (placeholder) future orchestrator scaffolding
+├── README.md             # Human-facing engine docs
+├── progress.md           # Project state / next steps
+└── AGENTS.md             # this file
+```
+
+## Conventions
+
+- **No resident processes.** Cron calls scripts; each runs once and exits. Use `flock` on every script to prevent overlapping runs.
+- **Atomic state changes.** Write to a temp file, then `mv` into place. Never append directly to shared state files without a lock.
+- **Plain-text state only.** `queue.txt`, `done.log`, `fail.log`, `manifest.jsonl` — no SQLite, no web UI.
+- **Secrets never committed.** `config.sh` is gitignored. Populate it locally with `TG_CHAT_ID`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`.
+- **Fail containment.** If a script or add-on fails, only that job fails. Log to `fail.log`, leave the item in queue for retry.
+
+## How add-ons integrate
+
+Litarr resolves add-ons via its lightweight registry (directory scan or YAML/JSON manifest). An add-on is invoked with a structured payload and reports back exit status + small metadata.
+
+Example: `tg_upload_stream` is called by `scripts/upload_one.sh`:
+```bash
+cat "$part_file" | "$TG_UPLOAD" -c "$TG_CHAT_ID" --caption "..."
+```
+It streams from stdin, prints `message_id` to stdout, exits non-zero on failure.
+
+Add-on binaries live at `bin/<name>` (gitignored). Download from the add-on's own repo releases — not bundled with litarr.
+
+## Common commands
+
+```bash
+# Source config
+source config.sh
+
+# Discover new VODs (cron-ready)
+./scripts/discover.sh
+
+# Download one queued VOD
+./scripts/download_one.sh
+
+# Upload one downloaded VOD (requires tg_upload_stream at bin/tg_upload_stream)
+./scripts/upload_one.sh
+
+# Daily cleanup
+./scripts/cleanup.sh
+```
+
+## Building/testing add-ons
+
+Add-ons are separate repos. To work on `tg_upload_stream`:
+
+```bash
+git clone git@github.com:wictorianx/tg_upload_stream.git
+cd tg_upload_stream
+gcc -O2 -Wall -o bin/tg_upload_stream c/tg_upload_stream.c -lcrypto
+```
+
+Then copy the binary to litarr's `bin/` (or point `TG_UPLOAD` in `config.sh` at it).
+
+## What NOT to do in this repo
+
+- Don't add SQLite, Flask, or any daemon.
+- Don't commit `config.sh`, logs, `*.session`, or `bin/`.
+- Don't bundle add-on binaries or source. Keep them in their own repos.
+- Don't add automatic chunk reassembly (out of scope v1).
+
+## Related
+
+- `wictorianx/tg_upload_stream` — example add-on repo
+- `KickArr/` — v1 Python service (different stack, reference only)
+- `kickarr/` — v1 bash spec (reference only)
