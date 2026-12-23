@@ -94,14 +94,15 @@ while IFS= read -r streamer; do
     [[ -z "$vod_url" ]] && continue
 
     # Skip live VODs mid-stream.
-    # 1. Trust kick_discover's is_life flag if present.
-    # 2. Fallback: probe with yt-dlp --print is_live (adds ~1-2s per URL but prevents mid-stream uploads).
+    # 1. Trust kick_discover's is_live flag if present.
+    # 2. Fallback: probe with yt-dlp --print is_live only if add-on didn't say.
     is_live="$is_live_addon"
-    if [[ -z "$is_live" || "$is_live" != "true" ]]; then
+    if [[ -z "$is_live" ]]; then
       probe="$(yt-dlp --no-playlist --print is_live --quiet "$vod_url" 2>/dev/null || true)"
-      if [[ "$probe" == "True" || "$probe" == "true" ]]; then
-        is_live="true"
-      fi
+      case "$probe" in
+        True|true) is_live="true" ;;
+        *) is_live="false" ;;
+      esac
     fi
 
     if [[ "$is_live" == "true" ]]; then

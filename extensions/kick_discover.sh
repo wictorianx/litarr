@@ -41,8 +41,16 @@ for streamer in "${streamers[@]}"; do
     vod_id="${ids[$i]}"
     vod_url="${urls[$i]}"
     [[ -z "$vod_url" ]] && continue
-    printf '{"id":"%s","url":"%s","state":"queued","source":"kick","streamer":"%s","discovered_at":"%s"}\n' \
-      "$vod_id" "$vod_url" "$streamer" "$(now_ts)"
+
+    # Probe for live status so discover.sh can skip mid-stream uploads.
+    is_live="$(yt-dlp --no-playlist --print is_live --quiet "$vod_url" 2>/dev/null || true)"
+    case "$is_live" in
+      True|true) is_live="true" ;;
+      *) is_live="false" ;;
+    esac
+
+    printf '{"id":"%s","url":"%s","state":"queued","source":"kick","streamer":"%s","is_live":"%s","discovered_at":"%s"}\n' \
+      "$vod_id" "$vod_url" "$streamer" "$is_live" "$(now_ts)"
   done
 done
 
