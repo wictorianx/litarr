@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Litarr — Engine Dashboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🦀 Litarr</h1>
+  <div class="sub">Thin modular distributed add-on engine — Tailscale-first</div>
+  <div class="controls">
+    <label>Node IPs (comma-separated):</label>
+    <input type="text" id="nodeInputs" placeholder="100.64.0.2:8080, 100.64.0.3:8080">
+    <button id="applyNodes">Apply</button>
+    <span id="syncBadge" class="badge offline">synced</span>
+  </div>
+</header>
+
+<main>
+  <!-- Node selector / multi-node cards -->
+  <section id="nodePicker" class="card">
+    <h2>Clients</h2>
+    <div id="nodeList" class="node-list"></div>
+  </section>
+
+  <!-- Overview: manifest + queue -->
+  <section id="overview" class="card hidden">
+    <h2>Overview — <span id="ovNode"></span></h2>
+    <div class="grid">
+      <div class="stat"><div class="stat-label">Queued</div><div class="stat-value" id="statQueued">-</div></div>
+      <div class="stat"><div class="stat-label">Uploaded</div><div class="stat-value" id="statUploaded">-</div></div>
+      <div class="stat"><div class="stat-label">Failed</div><div class="stat-value" id="statFailed">-</div></div>
+      <div class="stat"><div class="stat-label">In Manifest</div><div class="stat-value" id="statManifest">-</div></div>
+    </div>
+    <div class="toolbar">
+      <button onclick="runCmd('discover')">Run Discover</button>
+      <button onclick="runCmd('claim_task')">Claim Task</button>
+      <button onclick="runCmd('upload')">Run Upload</button>
+      <button onclick="runCmd('sync_state')">Sync State</button>
+      <button onclick="runCmd('elect_leader')">Elect Leader</button>
+      <button onclick="runCmd('cleanup')">Cleanup</button>
+      <button onclick="refreshOverview()">Refresh</button>
+    </div>
+    <h3>Manifest (live)</h3>
+    <pre id="manifestView" class="pre">loading...</pre>
+    <h3>Queue</h3>
+    <pre id="queueView" class="pre">loading...</pre>
+  </section>
+
+  <!-- Telegram monitoring -->
+  <section id="telegram" class="card hidden">
+    <h2>Telegram — <span id="tgNode"></span></h2>
+    <div class="grid">
+      <div class="stat"><div class="stat-label">Bot Token</div><div class="stat-value" id="tgToken">-</div></div>
+      <div class="stat"><div class="stat-label">Chat ID</div><div class="stat-value" id="tgChat">-</div></div>
+      <div class="stat"><div class="stat-label">Last Message</div><div class="stat-value" id="tgLast">-</div></div>
+    </div>
+    <div class="toolbar">
+      <input type="text" id="tgMessage" placeholder="Send test message...">
+      <button onclick="sendTgMessage()">Send</button>
+      <button onclick="refreshTg()">Refresh</button>
+    </div>
+    <h3>Fail log (Telegram-related)</h3>
+    <pre id="failView" class="pre">loading...</pre>
+  </section>
+
+  <!-- Downloads / queue items with download buttons -->
+  <section id="downloads" class="card hidden">
+    <h2>Downloads — <span id="dlNode"></span></h2>
+    <div class="toolbar">
+      <button onclick="refreshDownloads()">Refresh</button>
+    </div>
+    <div id="downloadList" class="download-list">loading...</div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

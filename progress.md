@@ -27,27 +27,30 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 - Engine core routing/scheduling scaffolding
 - `scripts/discover.sh`, `download_one.sh`, `upload_one.sh`, `notify.sh`, `cleanup.sh`
 - `extensions/kick_discover.sh`, `extensions/telegram_notify.sh`
+- `extensions/node_api.sh`, `extensions/node_api.py` — per-node HTTP control endpoint (Tailscale)
+- `webui/index.html`, `webui/app.js`, `webui/style.css` — multi-node dashboard: overview, Telegram monitoring, per-item download/claim buttons
 - `distributed/heartbeat.sh`, `elect_leader.sh`, `sync_state.sh`, `claim_task.sh`
-- `config.sh` (runtime config, gitignored — not committed)
+- `config.sh` (runtime config, gitignored — not committed) — Tailscale-first, removed SSH defaults
 - `README.md` — engine-focused docs, add-on reference
 - `progress.md` — this file
 - `AGENTS.md` — agent-facing working guide ✅
+- `DESIGN.md` — locked-in architectural decisions ✅
 - Split `tg_upload_stream` into its own repository ✅
 
 **In progress / not yet done**
 - `c/keys` needs Telegram MTProto server PEM keys (`dc1.pem` … `dc5.pem`) — not in repo (lives in tg_upload_stream consumer setup)
+- `/command/notify` not yet wired into `extensions/node_api.py` (remote Telegram send from webui)
 
 ## Known gaps
 - No tests visible in tree
 - No example `config.sh` committed (secrets intentionally excluded)
 
 ## Next steps
-1. Add `AGENTS.md` for litarr ✅ (done)
-2. `AGENTS.md` for tg_upload_stream ✅ (done)
-3. Add kick + telegram extensions ✅ (done)
-4. Add distributed layer (leader election, state sync, task claiming) ✅ (done)
-5. Consider adding a minimal smoke test or example usage
-6. Wire litarr into KickArr upload flow (if not already)
+1. `AGENTS.md` for tg_upload_stream ✅ (done)
+2. Wire `/command/notify` into node_api so webui can send Telegram messages remotely
+3. Consider adding a minimal smoke test or example usage
+4. Wire litarr into KickArr upload flow (if not already)
+5. Evaluate separating `webui/` into its own repo (`wictorianx/litarr-webui`) when ready
 
 ## Related
 - `wictorianx/tg_upload_stream` — uploader add-on repo
