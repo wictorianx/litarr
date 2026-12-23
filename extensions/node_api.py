@@ -39,6 +39,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _file(self, path):
+        try:
+            with open(path, "r") as f:
+                content = f.read()
+            self._send(200, content, ctype="application/x-ndjson" if path.endswith(".jsonl") else "text/plain")
+        except FileNotFoundError:
+            self._send(404, json.dumps({"error": "not found"}))
+        except Exception as e:
+            self._send(500, json.dumps({"error": str(e)}))
+
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/health":

@@ -43,18 +43,31 @@ best = None
 best_key = None
 
 with open(manifest_path) as f:
-    for line in f:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-        except Exception:
-            continue
+    all_lines = [l.strip() for l in f if l.strip()]
 
-        state = d.get("state")
-        if state not in ("queued", "failed"):
-            continue
+# Precompute which vod_ids are already fully uploaded.
+uploaded_ids = set()
+for line in all_lines:
+    try:
+        d = json.loads(line)
+        if d.get("state") == "uploaded":
+            uploaded_ids.add(d.get("id"))
+    except Exception:
+        pass
+
+for line in all_lines:
+    try:
+        d = json.loads(line)
+    except Exception:
+        continue
+
+    state = d.get("state")
+    if state not in ("queued", "failed"):
+        continue
+
+    # Skip if this vod_id is already fully uploaded elsewhere in manifest.
+    if d.get("id") in uploaded_ids:
+        continue
 
         # Expired? Kick deletes after ~30 days -> purge.
         exp = d.get("expires_at")
@@ -210,7 +223,6 @@ vod_priority="$(printf '%s' "$target_json" | python3 -c "import json,sys; print(
 # Skip if this vod_id is already fully uploaded.
 if [[ "$(vod_already_uploaded "$vod_id")" == "yes" ]]; then
   echo "[$(now_ts)] skip vod=$vod_id already uploaded"
-  set_manifest_field "$target_url" "state" "failed" "$(now_ts)"
   exit 0
 fi
 
