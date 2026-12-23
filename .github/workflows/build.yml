@@ -14,11 +14,13 @@ jobs:
         include:
           - name: armv7
             cc: arm-linux-gnueabihf-gcc
+            triplet: arm-linux-gnueabihf
             apt_pkg: gcc-arm-linux-gnueabihf
             arch: armv7
             dpkg_arch: armhf
           - name: arm64
             cc: aarch64-linux-gnu-gcc
+            triplet: aarch64-linux-gnu
             apt_pkg: gcc-aarch64-linux-gnu
             arch: arm64
             dpkg_arch: arm64
@@ -34,7 +36,10 @@ jobs:
 
       - name: Build ${{ matrix.name }}
         run: |
-          ${{ matrix.cc }} -O2 -Wall -o bin/tg_upload_stream-${{ matrix.arch }} c/tg_upload_stream.c -lcrypto
+          ${{ matrix.cc }} -O2 -Wall \
+            -I/usr/include/${{ matrix.triplet }} \
+            -L/usr/lib/${{ matrix.triplet }} \
+            -o bin/tg_upload_stream-${{ matrix.arch }} c/tg_upload_stream.c -lcrypto
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
