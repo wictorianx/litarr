@@ -12,28 +12,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: armv7
-            cc: arm-linux-gnueabihf-gcc
-            triplet: arm-linux-gnueabihf
-            apt_pkg: gcc-arm-linux-gnueabihf
-            arch: armv7
-            dpkg_arch: armhf
           - name: arm64
             cc: aarch64-linux-gnu-gcc
             triplet: aarch64-linux-gnu
             apt_pkg: gcc-aarch64-linux-gnu
             arch: arm64
             dpkg_arch: arm64
+          - name: x64
+            cc: gcc
+            arch: x86_64
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install cross-compiler and OpenSSL dev (armv7)
-        if: matrix.name == 'armv7'
-        run: |
-          sudo dpkg --add-architecture armhf
-          sudo apt-get update
-          sudo apt-get install -y --fix-missing ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
 
       - name: Install cross-compiler and OpenSSL dev (arm64)
         if: matrix.name == 'arm64'
@@ -42,13 +32,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
 
+      - name: Install OpenSSL dev (x64, native)
+        if: matrix.name == 'x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev
+
       - name: Build ${{ matrix.name }}
         run: |
           mkdir -p bin
-          ${{ matrix.cc }} -O2 -Wall \
-            -I/usr/include/${{ matrix.triplet }} \
-            -L/usr/lib/${{ matrix.triplet }} \
-            -o bin/tg_upload_stream-${{ matrix.arch }} c/tg_upload_stream.c -lcrypto
+          if [ -n "${{ matrix.triplet }}" ]; then
+            ${{ matrix.cc }} -O2 -Wall \
+              -I/usr/include/${{ matrix.triplet }} \
+              -L/usr/lib/${{ matrix.triplet }} \
+              -o bin/tg_upload_stream-${{ matrix.arch }} c/tg_upload_stream.c -lcrypto
+          else
+            ${{ matrix.cc }} -O2 -Wall -o bin/tg_upload_stream-${{ matrix.arch }} c/tg_upload_stream.c -lcrypto
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
