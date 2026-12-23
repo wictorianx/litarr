@@ -1,12 +1,20 @@
-# Local secrets — never commit
-config.sh
+# Runtime state (replicated across nodes)
+manifest.jsonl
+queue.txt
+done.log
+fail.log
+FAIL_LOG.download
 
-# Compiled binaries — download from GitHub Actions instead
+# Local storage (per-node, not versioned)
+storage/
+chunks/
+
+# Locks
+.locks/
+
+# Binaries (downloaded from extension releases)
 bin/
 
-# Logs
-logs/
-
-# Session files
-*.session
-*.session-journal
+# Env secrets
+secrets.env
+.env
