@@ -13,10 +13,14 @@ Add-ons are separate repositories. The example add-on is `wictorianx/tg_upload_s
 ```
 litarr/
 ├── scripts/
-│   ├── discover.sh       # Kick streamer discovery → queues VOD URLs
+│   ├── discover.sh       # Kick streamer discovery → queues VOD URLs (calls kick_discover add-on)
 │   ├── download_one.sh   # Claim + download one queued VOD via yt-dlp
 │   ├── upload_one.sh     # Chunk + upload via an add-on binary (tg_upload_stream)
+│   ├── notify.sh         # Send Telegram text notification via telegram_notify add-on
 │   └── cleanup.sh        # Prune orphan chunks, rotate logs
+├── extensions/
+│   ├── kick_discover.sh   # Kick VOD discovery add-on (JSONL to stdout)
+│   └── telegram_notify.sh # Telegram text notification add-on (Bot API)
 ├── config.sh             # Runtime config (gitignored — never committed)
 ├── orchestrator/         # (placeholder) future orchestrator scaffolding
 ├── README.md             # Human-facing engine docs
@@ -44,6 +48,15 @@ It streams from stdin, prints `message_id` to stdout, exits non-zero on failure.
 
 Add-on binaries live at `bin/<name>` (gitignored). Download from the add-on's own repo releases — not bundled with litarr.
 
+### In-tree extensions
+
+Litarr also includes two lightweight add-ons directly in `extensions/` (these are scripts, not compiled binaries — they can be moved to their own repos later):
+
+- **`extensions/kick_discover.sh`** — Kick VOD discovery. Args: streamer names (or uses `$STREAMERS`). Output: JSONL `{id, url, state, source, streamer, discovered_at}` per line. Called by `scripts/discover.sh`.
+- **`extensions/telegram_notify.sh`** — Telegram text notification. Args: message text (or stdin). Output: JSON `{"ok":true,...}` from Bot API `sendMessage`. Needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`. Called by `scripts/notify.sh`.
+
+Both follow the same contract: structured JSON on stdout, non-zero exit on failure, errors logged to stderr.
+
 ## Common commands
 
 ```bash
@@ -58,6 +71,9 @@ source config.sh
 
 # Upload one downloaded VOD (requires tg_upload_stream at bin/tg_upload_stream)
 ./scripts/upload_one.sh
+
+# Send a Telegram notification (requires TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)
+./scripts/notify.sh "Upload complete: vod=abc123"
 
 # Daily cleanup
 ./scripts/cleanup.sh

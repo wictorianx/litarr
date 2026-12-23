@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # KickArr v1 — discover.sh
-# Discovers new VODs per streamer and appends them to queue.txt.
+# Discovers new VODs per streamer via the kick_discover add-on and queues them.
 # Isolates failures per streamer; logs HTTP status / rate-limit hints on 403/429.
 set -euo pipefail
 
@@ -44,40 +44,43 @@ seed_manifest() {
   mv "$tmp_manifest" "$MANIFEST"
 }
 
-for streamer in $STREAMERS; do
-  echo "[$(now_ts)] discovering streamer=$streamer"
+# Run the kick_discover add-on; it emits one JSONL line per discovered VOD.
+addon="$(dirname "$0")/../extensions/kick_discover.sh"
+if [[ ! -x "$addon" ]]; then
+  echo "[$(now_ts)] kick_discover add-on not found or not executable: $addon" >> "$FAIL_LOG"
+  exit 1
+fi
 
-  if ! output="$(yt-dlp --flat-playlist --print id --print url \
-        "https://kick.com/$streamer" 2>&1)"; then
-    # Extract an HTTP status hint from yt-dlp output (403/429 etc.)
-    http_code=""
-    http_code="$(printf '%s' "$output" | grep -oE 'HTTP Error [0-9]{3}' | head -n1 | awk '{print $3}' || true)"
-    log_rate_limit "$streamer" "${http_code:-unknown}" "$output"
-    echo "[$(now_ts)] discover failed streamer=$streamer (see fail.log)"
+if ! discover_output="$("$addon" $STREAMERS 2>&1)"; then
+  echo "[$(now_ts)] kick_discover add-on failed (see fail.log)" >> "$FAIL_LOG"
+  exit 1
+fi
+
+# Parse JSONL output from the add-on.
+while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+
+  vod_id="$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+  vod_url="$(printf '%s' "$line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
+  vod_state="$(printf '%s' "$line" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')"
+
+  [[ -z "$vod_url" ]] && continue
+
+  # Surface per-streamer errors from the add-on.
+  if [[ "$vod_state" == "error" ]]; then
+    http_code="$(printf '%s' "$line" | sed -n 's/.*"http":"\([^"]*\)".*/\1/p')"
+    log_rate_limit "$vod_id" "${http_code:-unknown}" "$line"
+    echo "[$(now_ts)] discover error streamer=$vod_id http=$http_code"
     continue
   fi
 
-  # Parse pairs of lines: id, url, id, url, ...
-  ids=(); urls=()
-  while IFS= read -r line; do
-    ids+=("$line")
-    IFS= read -r next || break
-    urls+=("$next")
-  done <<< "$output"
+  if already_known "$vod_url"; then
+    continue
+  fi
 
-  for i in "${!urls[@]}"; do
-    vod_id="${ids[$i]}"
-    vod_url="${urls[$i]}"
-    [[ -z "$vod_url" ]] && continue
-
-    if already_known "$vod_url"; then
-      continue
-    fi
-
-    seed_manifest "$vod_id" "$vod_url"
-    append_queue "$vod_url"
-    echo "[$(now_ts)] queued vod=$vod_id url=$vod_url"
-  done
-done
+  seed_manifest "$vod_id" "$vod_url"
+  append_queue "$vod_url"
+  echo "[$(now_ts)] queued vod=$vod_id url=$vod_url"
+done <<< "$discover_output"
 
 echo "[$(now_ts)] discover done"
