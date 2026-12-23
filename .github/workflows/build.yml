@@ -31,7 +31,10 @@ jobs:
       - name: Install cross-compiler and OpenSSL dev
         run: |
           sudo dpkg --add-architecture ${{ matrix.dpkg_arch }}
-          echo "deb http://ports.ubuntu.com/ubuntu-ports $(. /etc/os-release && echo "$VERSION_CODENAME") main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/${{ matrix.dpkg_arch }}.list
+          if [ "${{ matrix.dpkg_arch }}" = "armhf" ]; then
+            CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
+            echo "deb http://ports.ubuntu.com/ubuntu-ports $CODENAME main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/armhf.list > /dev/null
+          fi
           sudo apt-get update
           sudo apt-get install -y ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
 
