@@ -28,15 +28,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install cross-compiler and OpenSSL dev
+      - name: Install cross-compiler and OpenSSL dev (armv7)
+        if: matrix.name == 'armv7'
         run: |
-          sudo dpkg --add-architecture ${{ matrix.dpkg_arch }}
-          if [ "${{ matrix.dpkg_arch }}" = "armhf" ]; then
-            CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
-            echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $CODENAME main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/armhf.list > /dev/null
-          fi
+          sudo dpkg --add-architecture armhf
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
+          sudo apt-get install -y gcc-arm-linux-gnueabihf
+          # libssl-dev:armhf is not in default Ubuntu repos; fetch from ports archive directly
+          CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
+          wget -q http://ports.ubuntu.com/ubuntu-ports/dists/$CODENAME/main/binary-armhf/Packages.gz
+          DEB_PATH=$(zcat Packages.gz | grep -A20 "^Package: libssl-dev$" | grep "^Filename:" | head -1 | sed 's/Filename: //')
+          wget -q http://ports.ubuntu.com/ubuntu-ports/$DEB_PATH -O /tmp/libssl-dev_armhf.deb
+          wget -q http://ports.ubuntu.com/ubuntu-ports/dists/$CODENAME/main/binary-armhf/Packages.gz
+          DEB_PATH3=$(zcat Packages.gz | grep -A20 "^Package: libssl3$" | grep "^Filename:" | head -1 | sed 's/Filename: //')
+          wget -q http://ports.ubuntu.com/ubuntu-ports/$DEB_PATH3 -O /tmp/libssl3_armhf.deb
+          sudo dpkg-deb -x /tmp/libssl3_armhf.deb /tmp/ssl-armhf/
+          sudo dpkg-deb -x /tmp/libssl-dev_armhf.deb /tmp/ssl-armhf/
+          sudo cp -r /tmp/ssl-armhf/usr/arm-linux-gnueabihf/* /usr/arm-linux-gnueabihf/
+
+      - name: Install cross-compiler and OpenSSL dev (arm64)
+        if: matrix.name == 'arm64'
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libssl-dev:arm64
 
       - name: Build ${{ matrix.name }}
         run: |
