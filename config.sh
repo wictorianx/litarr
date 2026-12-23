@@ -14,9 +14,8 @@ DONE_LOG="$KICKARR_ROOT/done.log"          # completed VOD URLs (skip on redisco
 FAIL_LOG="$KICKARR_ROOT/fail.log"          # failed URLs + timestamp
 MANIFEST="$KICKARR_ROOT/manifest.jsonl"    # JSONL: one line per VOD/chunk state change
 
-# --- Telegram (C MTProto uploader, streams from stdin) ----------------------
+# --- Telegram add-on (tg_upload_stream, separate repo) ----------------------
 TG_UPLOAD="$KICKARR_ROOT/bin/tg_upload_stream"
-TG_UPLOAD_KEYS="$KICKARR_ROOT/c/keys"      # dc1.pem..dc5.pem (populate before use)
 
 # TODO: fill these in (env override OK)
 TG_CHAT_ID="${TG_CHAT_ID:-}"
@@ -37,7 +36,7 @@ mkdir -p "$STORAGE_DIR" "$CHUNKS_DIR" "$LOCKS_DIR"
 export \
   KICKARR_ROOT \
   STORAGE_DIR CHUNKS_DIR LOCKS_DIR QUEUE_FILE DONE_LOG FAIL_LOG MANIFEST \
-  TG_UPLOAD TG_UPLOAD_KEYS \
+  TG_UPLOAD \
   TG_CHAT_ID TELEGRAM_API_ID TELEGRAM_API_HASH \
   MIN_FREE_GB CHUNK_SIZE_MIB \
   STREAMERS
