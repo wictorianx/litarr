@@ -45,16 +45,6 @@ best_key = None
 with open(manifest_path) as f:
     all_lines = [l.strip() for l in f if l.strip()]
 
-# Precompute which vod_ids are already fully uploaded.
-uploaded_ids = set()
-for line in all_lines:
-    try:
-        d = json.loads(line)
-        if d.get("state") == "uploaded":
-            uploaded_ids.add(d.get("id"))
-    except Exception:
-        pass
-
 for line in all_lines:
     try:
         d = json.loads(line)
@@ -63,10 +53,6 @@ for line in all_lines:
 
     state = d.get("state")
     if state not in ("queued", "failed"):
-        continue
-
-    # Skip if this vod_id is already fully uploaded elsewhere in manifest.
-    if d.get("id") in uploaded_ids:
         continue
 
     # Expired? Kick deletes after ~30 days -> purge.
@@ -169,22 +155,11 @@ with open(path, 'w') as f:
 PY
 }
 
-# Check if vod_id already has an uploaded entry (skip reprocessing).
+# Check if this URL already has a done entry (skip reprocessing).
 vod_already_uploaded() {
-  local vid="$1"
-  python3 - "$MANIFEST" "$vid" <<'PY'
-import json, sys
-path, vid = sys.argv[1], sys.argv[2]
-with open(path) as f:
-    for line in f:
-        try:
-            d = json.loads(line.strip())
-        except Exception:
-            continue
-        if d.get('id') == vid and d.get('state') == 'uploaded':
-            print('yes'); sys.exit(0)
-print('no')
-PY
+  local m_url="$1"
+  [[ -f "$DONE_LOG" ]] && grep -qxF "$m_url" "$DONE_LOG" && echo "yes" && return 0
+  echo "no"
 }
 
 # Get uploaded part indices for a vod_id (for resume).
@@ -220,9 +195,9 @@ vod_state="$(printf '%s' "$target_json" | python3 -c "import json,sys; print(jso
 vod_streamer="$(printf '%s' "$target_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('streamer','?'))")"
 vod_priority="$(printf '%s' "$target_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('priority','50'))")"
 
-# Skip if this vod_id is already fully uploaded.
-if [[ "$(vod_already_uploaded "$vod_id")" == "yes" ]]; then
-  echo "[$(now_ts)] skip vod=$vod_id already uploaded"
+# Skip if this URL is already fully uploaded.
+if [[ "$(vod_already_uploaded "$target_url")" == "yes" ]]; then
+  echo "[$(now_ts)] skip url=$target_url already uploaded"
   exit 0
 fi
 
