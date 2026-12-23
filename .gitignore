@@ -1,0 +1,12 @@
+# Local secrets — never commit
+config.sh
+
+# Compiled binaries — download from GitHub Actions instead
+bin/
+
+# Logs
+logs/
+
+# Session files
+*.session
+*.session-journal
