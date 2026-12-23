@@ -69,41 +69,41 @@ for line in all_lines:
     if d.get("id") in uploaded_ids:
         continue
 
-        # Expired? Kick deletes after ~30 days -> purge.
-        exp = d.get("expires_at")
-        if exp:
-            try:
-                exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
-                if now > exp_dt:
-                    d["state"] = "purged"
-                    d["updated_at"] = now_str
-            except Exception:
-                pass
-            # Re-read the (possibly mutated) d for the rest of logic
-            state = d.get("state")
-            if state == "purged":
-                continue
-
-        # Refill tokens on hour boundary.
-        reset_at = d.get("tokens_reset_at")
+    # Expired? Kick deletes after ~30 days -> purge.
+    exp = d.get("expires_at")
+    if exp:
         try:
-            reset_dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00")) if reset_at else None
+            exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+            if now > exp_dt:
+                d["state"] = "purged"
+                d["updated_at"] = now_str
         except Exception:
-            reset_dt = None
-        if reset_dt is None or reset_dt.hour != bucket_hour:
-            d["retry_tokens"] = retry_tokens_per_hour
-            d["tokens_reset_at"] = hour_bucket
+            pass
+        # Re-read the (possibly mutated) d for the rest of logic
+        state = d.get("state")
+        if state == "purged":
+            continue
 
-        if state == "failed":
-            if d.get("retry_tokens", 0) <= 0:
-                continue  # out of tokens this hour
-            key = (1, d.get("priority", 50), d.get("retry_count", 0))
-        else:
-            key = (0, d.get("priority", 50), 0)
+    # Refill tokens on hour boundary.
+    reset_at = d.get("tokens_reset_at")
+    try:
+        reset_dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00")) if reset_at else None
+    except Exception:
+        reset_dt = None
+    if reset_dt is None or reset_dt.hour != bucket_hour:
+        d["retry_tokens"] = retry_tokens_per_hour
+        d["tokens_reset_at"] = hour_bucket
 
-        if best_key is None or key > best_key:
-            best_key = key
-            best = d
+    if state == "failed":
+        if d.get("retry_tokens", 0) <= 0:
+            continue  # out of tokens this hour
+        key = (1, d.get("priority", 50), d.get("retry_count", 0))
+    else:
+        key = (0, d.get("priority", 50), 0)
+
+    if best_key is None or key > best_key:
+        best_key = key
+        best = d
 
 if best:
     print(json.dumps(best))
