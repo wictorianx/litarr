@@ -31,6 +31,7 @@
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 #include <openssl/pem.h>
+#include <openssl/bio.h>
 #include <openssl/bn.h>
 #include <openssl/sha.h>
 #include <openssl/md5.h>
@@ -131,19 +132,39 @@ static int send_all(int fd, const void *buf, size_t len) {
 }
 
 /* ---------- crypto ---------- */
-static void sha1_raw(const uint8_t *d, size_t n, uint8_t out[20]) { SHA1(d, n, out); }
-static void md5_raw(const uint8_t *d, size_t n, uint8_t out[16]) { MD5(d, n, out); }
 
-/* AES-256-ige (MTProto) */
+/* Single-shot EVP digest. */
+static int evp_digest_one(const uint8_t *d, size_t n, const EVP_MD *md,
+                          uint8_t *out, size_t *out_len) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (!ctx) return -1;
+    int ok = EVP_DigestInit_ex(ctx, md, NULL) &&
+             EVP_DigestUpdate(ctx, d, n) &&
+             EVP_DigestFinal_ex(ctx, out, (unsigned int *)out_len);
+    EVP_MD_CTX_free(ctx);
+    return ok ? 0 : -1;
+}
+
+static void sha1_raw(const uint8_t *d, size_t n, uint8_t out[20]) {
+    size_t len = 20;
+    evp_digest_one(d, n, EVP_sha1(), out, &len);
+}
+static void md5_raw(const uint8_t *d, size_t n, uint8_t out[16]) {
+    size_t len = 16;
+    evp_digest_one(d, n, EVP_md5(), out, &len);
+}
+
+/* AES-256-ige (MTProto) — OpenSSL 3.0 removed EVP_aes_256_ige, so we
+ * build IGE chaining manually on top of ECB. */
 typedef struct { EVP_CIPHER_CTX *enc, *dec; } ige_t;
 static int ige_init(ige_t *c, const uint8_t key[32], const uint8_t iv[32]) {
     c->enc = EVP_CIPHER_CTX_new();
     c->dec = EVP_CIPHER_CTX_new();
     if (!c->enc || !c->dec) return -1;
-    EVP_CIPHER_CTX_set_flags(c->enc, EVP_CIPHER_CTX_FLAG_NO_PADDING);
-    EVP_CIPHER_CTX_set_flags(c->dec, EVP_CIPHER_CTX_FLAG_NO_PADDING);
-    if (!EVP_CipherInit_ex(c->enc, EVP_aes_256_ige(), NULL, key, iv, 1)) return -1;
-    if (!EVP_CipherInit_ex(c->dec, EVP_aes_256_ige(), NULL, key, iv, 0)) return -1;
+    EVP_CIPHER_CTX_set_padding(c->enc, 0);
+    EVP_CIPHER_CTX_set_padding(c->dec, 0);
+    if (!EVP_CipherInit_ex(c->enc, EVP_aes_256_ecb(), NULL, key, NULL, 1)) return -1;
+    if (!EVP_CipherInit_ex(c->dec, EVP_aes_256_ecb(), NULL, key, NULL, 0)) return -1;
     return 0;
 }
 static void ige_free(ige_t *c) {
@@ -152,24 +173,39 @@ static void ige_free(ige_t *c) {
 }
 static int ige_crypt(ige_t *c, int enc, const uint8_t *in, size_t len,
                      uint8_t *out, uint8_t iv_run[32]) {
-    int outl;
-    uint8_t iv[32];
-    memcpy(iv, iv_run, 32);
+    if (len % 16 != 0) return -1;
     EVP_CIPHER_CTX *ctx = enc ? c->enc : c->dec;
-    if (!EVP_CipherInit_ex(ctx, NULL, NULL, NULL, iv, enc)) return -1;
-    if (!EVP_CipherUpdate(ctx, out, &outl, in, (int)len)) return -1;
-    if (len >= 32) memcpy(iv_run, enc ? out + len - 32 : in + len - 32, 32);
+    uint8_t iv1[16], iv2[16];
+    memcpy(iv1, iv_run, 16);
+    memcpy(iv2, iv_run + 16, 16);
+
+    for (size_t off = 0; off < len; off += 16) {
+        uint8_t tmp[16];
+        int outl;
+        if (enc) {
+            for (int i = 0; i < 16; i++) tmp[i] = in[off + i] ^ iv1[i];
+            if (!EVP_CipherUpdate(ctx, tmp, &outl, tmp, 16)) return -1;
+            for (int i = 0; i < 16; i++) out[off + i] = tmp[i] ^ iv2[i];
+            memcpy(iv1, out + off, 16);
+            memcpy(iv2, in + off, 16);
+        } else {
+            for (int i = 0; i < 16; i++) tmp[i] = in[off + i] ^ iv2[i];
+            if (!EVP_CipherUpdate(ctx, tmp, &outl, tmp, 16)) return -1;
+            for (int i = 0; i < 16; i++) out[off + i] = tmp[i] ^ iv1[i];
+            memcpy(iv2, out + off, 16);
+            memcpy(iv1, in + off, 16);
+        }
+    }
+
+    memcpy(iv_run, iv1, 16);
+    memcpy(iv_run + 16, iv2, 16);
     return 0;
 }
 
 /* RSA PKCS#1 v1.5 encrypt (OpenSSL 3.x via EVP) */
-static int rsa_encrypt(RSA *rsa, const uint8_t *from, size_t from_len,
+static int rsa_encrypt(EVP_PKEY *pkey, const uint8_t *from, size_t from_len,
                        uint8_t *out, size_t *out_len) {
-    RSA_up_ref(rsa);
-    EVP_PKEY *pkey = EVP_PKEY_new_RSA(rsa);
-    if (!pkey) return -1;
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pkey, NULL);
-    EVP_PKEY_free(pkey);
     if (!ctx) return -1;
     if (EVP_PKEY_encrypt_init(ctx) <= 0) { EVP_PKEY_CTX_free(ctx); return -1; }
     if (EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PADDING) <= 0) { EVP_PKEY_CTX_free(ctx); return -1; }
@@ -228,11 +264,15 @@ static void compute_msg_key(const uint8_t auth_key_id_le[8], uint64_t msg_id,
     put_le64(hdr + 8, msg_id);
     put_le32(hdr + 16, seqno);
     put_le32(hdr + 20, (uint32_t)body_len);
-    MD5_CTX m;
-    MD5_Init(&m);
-    MD5_Update(&m, hdr, 24);
-    MD5_Update(&m, body, body_len);
-    MD5_Final(msg_key, &m);
+    {
+        EVP_MD_CTX *m = EVP_MD_CTX_new();
+        EVP_DigestInit_ex(m, EVP_md5(), NULL);
+        EVP_DigestUpdate(m, hdr, 24);
+        EVP_DigestUpdate(m, body, body_len);
+        unsigned int mlen = 16;
+        EVP_DigestFinal_ex(m, msg_key, &mlen);
+        EVP_MD_CTX_free(m);
+    }
 }
 
 /* ---------- MTProto message framing ---------- */
@@ -260,14 +300,18 @@ static int send_encrypted(int fd, const uint8_t auth_key_id_le[8],
     memcpy(pt + 16, body, body_len);
     memset(pt + 16 + body_len, 0, pad);
     uint8_t md5d[16];
-    MD5_CTX m;
-    MD5_Init(&m);
-    MD5_Update(&m, pt, 8);
-    MD5_Update(&m, pt + 8, 4);
-    MD5_Update(&m, pt + 12, 4);
-    MD5_Update(&m, pt + 16, body_len);
-    MD5_Update(&m, pt + 16 + body_len, pad);
-    MD5_Final(md5d, &m);
+    {
+        EVP_MD_CTX *m = EVP_MD_CTX_new();
+        EVP_DigestInit_ex(m, EVP_md5(), NULL);
+        EVP_DigestUpdate(m, pt, 8);
+        EVP_DigestUpdate(m, pt + 8, 4);
+        EVP_DigestUpdate(m, pt + 12, 4);
+        EVP_DigestUpdate(m, pt + 16, body_len);
+        EVP_DigestUpdate(m, pt + 16 + body_len, pad);
+        unsigned int mlen = 16;
+        EVP_DigestFinal_ex(m, md5d, &mlen);
+        EVP_MD_CTX_free(m);
+    }
     memcpy(pt + 16 + body_len + pad, md5d, 16);
 
     /* pad to 16 */
@@ -363,12 +407,14 @@ static int tl_bytes(buf_t *b, const uint8_t *d, size_t n) {
 }
 
 /* ---------- RSA key loading ---------- */
-static RSA *load_rsa_pem(const char *path) {
+static EVP_PKEY *load_rsa_pem(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return NULL;
-    RSA *rsa = PEM_read_RSA_PUBKEY(f, NULL, NULL, NULL);
+    BIO *bio = BIO_new_fp(f, BIO_NOCLOSE);
+    EVP_PKEY *pkey = PEM_read_bio_PUBKEY(bio, NULL, NULL, NULL);
+    BIO_free(bio);
     fclose(f);
-    return rsa;
+    return pkey;
 }
 
 /* ---------- auth handshake ---------- */
@@ -391,7 +437,6 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     /* Simpler: first req_pq is sent unencrypted as plain TCP with special framing. */
     /* Telegram accepts: plaintext message = msg_id(8) | seqno(4) | len(4) | body | pad | md5(16) */
     /* where msg_id = nonce (8 bytes), and no encryption. */
-    uint8_t auth_key_id_zero[8] = {0};
     uint64_t msg_id = next_msg_id();
     /* Build plaintext req_pq */
     uint8_t pt[12 + 16 + 12 + 16]; /* header + nonce + pad + md5 */
@@ -404,15 +449,17 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     memcpy(pt + 16, &req.data[4], 16); /* nonce (skip ctor) */
     memset(pt + 16 + 16, 0, pad);
     {
-        MD5_CTX m;
-        MD5_Init(&m);
-        MD5_Update(&m, pt, 8);
-        MD5_Update(&m, pt + 8, 4);
-        MD5_Update(&m, pt + 12, 4);
-        MD5_Update(&m, pt + 16, 16);
-        MD5_Update(&m, pt + 16 + 16, pad);
+        EVP_MD_CTX *m = EVP_MD_CTX_new();
+        EVP_DigestInit_ex(m, EVP_md5(), NULL);
+        EVP_DigestUpdate(m, pt, 8);
+        EVP_DigestUpdate(m, pt + 8, 4);
+        EVP_DigestUpdate(m, pt + 12, 4);
+        EVP_DigestUpdate(m, pt + 16, 16);
+        EVP_DigestUpdate(m, pt + 16 + 16, pad);
         uint8_t md5d[16];
-        MD5_Final(md5d, &m);
+        unsigned int mlen = 16;
+        EVP_DigestFinal_ex(m, md5d, &mlen);
+        EVP_MD_CTX_free(m);
         memcpy(pt + 16 + 16 + pad, md5d, 16);
     }
     if (send_all(fd, pt, pt_len)) { buf_free(&req); return -1; }
@@ -426,7 +473,6 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     if (recv_exact(fd, resp, rlen)) { free(resp); buf_free(&req); return -1; }
     /* resp body starts at offset 12, constructor at body[0] */
     uint8_t *body = resp + 12;
-    uint32_t rbody_len = le32(resp + 8);
     uint32_t ctor = le32(body);
     if (ctor != 0x05162463) { /* p_q_resp */
         fprintf(stderr, "unexpected req_pq response ctor 0x%08x\n", ctor);
@@ -460,13 +506,11 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     buf_free(&req);
 
     /* 2. Select RSA key by fingerprint */
-    RSA *rsa = NULL;
-    int used_fp = -1;
+    EVP_PKEY *rsa = NULL;
     for (size_t i = 0; i < nfps && !rsa; i++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/dc%d.pem", keys_dir, dc_id);
         rsa = load_rsa_pem(path);
-        if (rsa) used_fp = (int)i;
     }
     if (!rsa) {
         /* try default names */
@@ -525,11 +569,11 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     buf_free(&inner);
 
     /* 6. RSA encrypt */
-    size_t rsa_out = RSA_size(rsa);
+    size_t rsa_out = EVP_PKEY_get_size(rsa);
     uint8_t *rsa_enc = malloc(rsa_out);
     if (rsa_encrypt(rsa, inner_enc, inner_pad, rsa_enc, &rsa_out)) {
         free(rsa_enc); free(inner_enc); BN_free(bn_p); BN_free(bn_g);
-        BN_free(bn_a); BN_free(bn_ga); RSA_free(rsa);
+        BN_free(bn_a); BN_free(bn_ga); EVP_PKEY_free(rsa);
         return -1;
     }
     free(inner_enc);
@@ -588,15 +632,17 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     memcpy(pt2 + 16, dhreq.data, dhreq.len);
     memset(pt2 + 16 + dhreq.len, 0, pad2);
     {
-        MD5_CTX m;
-        MD5_Init(&m);
-        MD5_Update(&m, pt2, 8);
-        MD5_Update(&m, pt2 + 8, 4);
-        MD5_Update(&m, pt2 + 12, 4);
-        MD5_Update(&m, pt2 + 16, dhreq.len);
-        MD5_Update(&m, pt2 + 16 + dhreq.len, pad2);
+        EVP_MD_CTX *m = EVP_MD_CTX_new();
+        EVP_DigestInit_ex(m, EVP_md5(), NULL);
+        EVP_DigestUpdate(m, pt2, 8);
+        EVP_DigestUpdate(m, pt2 + 8, 4);
+        EVP_DigestUpdate(m, pt2 + 12, 4);
+        EVP_DigestUpdate(m, pt2 + 16, dhreq.len);
+        EVP_DigestUpdate(m, pt2 + 16 + dhreq.len, pad2);
         uint8_t md5d[16];
-        MD5_Final(md5d, &m);
+        unsigned int mlen = 16;
+        EVP_DigestFinal_ex(m, md5d, &mlen);
+        EVP_MD_CTX_free(m);
         memcpy(pt2 + 16 + dhreq.len + pad2, md5d, 16);
     }
     size_t pt2_pad = (pt_len2 + 15) & ~15;
@@ -618,7 +664,7 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     free(enc2);
     if (send_all(fd, outer.data, outer.len)) {
         buf_free(&outer); buf_free(&dhreq); BN_free(bn_p); BN_free(bn_g);
-        BN_free(bn_a); BN_free(bn_ga); RSA_free(rsa);
+        BN_free(bn_a); BN_free(bn_ga); EVP_PKEY_free(rsa);
         return -1;
     }
     buf_free(&outer);
@@ -628,13 +674,13 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
     uint8_t *dbody = NULL;
     size_t dblen = 0;
     if (recv_encrypted(fd, zero_id, tmp_auth, 0, &dbody, &dblen)) {
-        BN_free(bn_p); BN_free(bn_g); BN_free(bn_a); BN_free(bn_ga); RSA_free(rsa);
+        BN_free(bn_p); BN_free(bn_g); BN_free(bn_a); BN_free(bn_ga); EVP_PKEY_free(rsa);
         return -1;
     }
     uint32_t dctor = le32(dbody);
     if (dctor != 0x066547e9) { /* dh_gen_reply */
         fprintf(stderr, "unexpected dh_gen_reply ctor 0x%08x\n", dctor);
-        free(dbody); BN_free(bn_p); BN_free(bn_g); BN_free(bn_a); BN_free(bn_ga); RSA_free(rsa);
+        free(dbody); BN_free(bn_p); BN_free(bn_g); BN_free(bn_a); BN_free(bn_ga); EVP_PKEY_free(rsa);
         return -1;
     }
     /* body: ctor(4) | nonce(16) | server_nonce(16) | g_b(256) | auth_key_hash(64) */
@@ -663,7 +709,7 @@ static int handshake(int fd, int dc_id, const char *keys_dir,
 
     BN_free(bn_p); BN_free(bn_g); BN_free(bn_a); BN_free(bn_ga);
     BN_free(bn_gb); BN_free(bn_auth);
-    RSA_free(rsa);
+    EVP_PKEY_free(rsa);
 
     /* 11. import_auth_key */
     buf_t iak;
@@ -705,17 +751,6 @@ static int tl_input_file(buf_t *b, int64_t id, int parts, const char *name, cons
     return buf_put(b, md5, 16);
 }
 
-/* inputMediaUploadedDocument: 0x7464e01d is inputFile; this is different */
-static int tl_media_uploaded_document(buf_t *b, int64_t id, int parts, const char *name,
-                                      const char *mime_type, const uint8_t md5[16],
-                                      const uint8_t *attributes, size_t attr_len) {
-    put_u32(b, 0x14924edb); /* inputMediaUploadedDocument */
-    if (tl_input_file(b, id, parts, name, md5)) return -1;
-    if (tl_string(b, mime_type)) return -1;
-    buf_put(b, attributes, attr_len);
-    return 0;
-}
-
 /* ---------- API calls ---------- */
 
 /* upload.saveBigFilePart: 0x8e42e8c1 | file_id(8) | file_part(4) | bytes(string) */
@@ -728,7 +763,7 @@ static int call_save_big_file_part(int fd, const uint8_t auth_key_id_le[8],
     put_u32(&body, 0x8e42e8c1);
     put_u64(&body, (uint64_t)file_id);
     put_u32(&body, (uint32_t)part);
-    if (tl_bytes(&body, (const char *)bytes, bytes_len)) { buf_free(&body); return -1; }
+    if (tl_bytes(&body, bytes, bytes_len)) { buf_free(&body); return -1; }
     int r = send_encrypted(fd, auth_key_id_le, auth_key, 1, body.data, body.len);
     buf_free(&body);
     return r;
@@ -774,9 +809,9 @@ static int64_t call_send_message(int fd, const uint8_t auth_key_id_le[8],
     if (ctor == 0x4c0a160b) { /* messages.messages */
         /* skip count(4), then messages vector */
         uint8_t *cur = rb + 4;
-        uint32_t cnt = le32(cur); cur += 4;
+        cur += 4; /* count */
         /* vector header */
-        uint32_t vctor = le32(cur); cur += 4;
+        cur += 4; /* vector constructor */
         uint32_t vc = le32(cur); cur += 4;
         if (vc > 0) {
             /* message constructor 0x81cd3ac4 */
