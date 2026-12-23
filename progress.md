@@ -24,7 +24,6 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 - Split `tg_upload_stream` into its own repository ✅
 
 **In progress / not yet done**
-- 32-bit ARM (armv7l/armv6) not supported by tg_upload_stream download script
 - `c/keys` needs Telegram MTProto server PEM keys (`dc1.pem` … `dc5.pem`) — not in repo (lives in tg_upload_stream consumer setup)
 
 ## Known gaps
@@ -32,9 +31,10 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 - No example `config.sh` committed (secrets intentionally excluded)
 
 ## Next steps
-1. Add `AGENTS.md` for litarr
-2. Consider adding a minimal smoke test or example usage
-3. Wire litarr into KickArr upload flow (if not already)
+1. Add `AGENTS.md` for litarr ✅ (done)
+2. `AGENTS.md` for tg_upload_stream ✅ (done)
+3. Consider adding a minimal smoke test or example usage
+4. Wire litarr into KickArr upload flow (if not already)
 
 ## Related
 - `wictorianx/tg_upload_stream` — uploader add-on repo
