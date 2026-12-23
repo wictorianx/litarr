@@ -21,8 +21,13 @@ litarr/
 ├── extensions/
 │   ├── kick_discover.sh   # Kick VOD discovery add-on (JSONL to stdout)
 │   └── telegram_notify.sh # Telegram text notification add-on (Bot API)
+├── distributed/
+│   ├── heartbeat.sh      # Leader writes heartbeat (cron on orchestrator)
+│   ├── elect_leader.sh   # Workers elect leader by priority + SSH reachability
+│   ├── sync_state.sh     # Rsync state files from leader (DB backup/replication)
+│   └── claim_task.sh     # Worker claims next task from orchestrator via SSH
 ├── config.sh             # Runtime config (gitignored — never committed)
-├── orchestrator/         # (placeholder) future orchestrator scaffolding
+├── orchestrator/         # assign.sh, discover.sh, report.sh (distributed task mgmt)
 ├── README.md             # Human-facing engine docs
 ├── progress.md           # Project state / next steps
 └── AGENTS.md             # this file
@@ -35,6 +40,14 @@ litarr/
 - **Plain-text state only.** `queue.txt`, `done.log`, `fail.log`, `manifest.jsonl` — no SQLite, no web UI.
 - **Secrets never committed.** `config.sh` is gitignored. Populate it locally with `TG_CHAT_ID`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`.
 - **Fail containment.** If a script or add-on fails, only that job fails. Log to `fail.log`, leave the item in queue for retry.
+
+## Distributed conventions
+
+- **No central database.** Every node keeps a local copy of the plain-text state files (`manifest.jsonl`, `done.log`, `fail.log`, `queue.txt`). The leader replicates them to followers via `distributed/sync_state.sh` (rsync over SSH). This is the "DB backup" — if the orchestrator dies, any worker has the full state.
+- **Leader election.** `distributed/elect_leader.sh` picks the responsive node with the lowest `NODE_PRIORITY_*` from `config.sh`. All nodes compute the same leader because they share the same config. No daemon, no consensus algorithm — just priority + SSH reachability.
+- **Heartbeat.** The leader touches `.locks/leader.heartbeat` via `distributed/heartbeat.sh` (cron). Workers treat a stale heartbeat (> `HEARTBEAT_STALE_MIN`) as "leader dead" and re-elect.
+- **Task claiming.** Workers call `distributed/claim_task.sh`, which SSHes into the orchestrator and runs `orchestrator/assign.sh` to atomically move a task from `queue/pending/` to `queue/assigned/<worker>/`.
+- **Any DB.** The "database" is just files. Point `MANIFEST`, `DONE_LOG`, `FAIL_LOG`, `QUEUE_FILE` at any paths in `config.sh` and the same scripts work. Swap the storage backend by changing config, not code.
 
 ## How add-ons integrate
 
@@ -77,6 +90,19 @@ source config.sh
 
 # Daily cleanup
 ./scripts/cleanup.sh
+
+# --- Distributed ------------------------------------------------------------
+# Leader: write heartbeat (cron every few minutes)
+./distributed/heartbeat.sh
+
+# Any node: elect the current leader
+./distributed/elect_leader.sh
+
+# Any node: sync state files from the leader (DB replication)
+./distributed/sync_state.sh
+
+# Worker: claim next task from the orchestrator
+./distributed/claim_task.sh
 ```
 
 ## Building/testing add-ons

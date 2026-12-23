@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KickArr v1 — central configuration (single Pi, cron-driven, zero-daemon)
+# litarr — central configuration (single Pi or distributed cluster)
 set -euo pipefail
 
 # Resolve repo root from this file's location so the tree is relocatable.
@@ -30,13 +30,44 @@ CHUNK_SIZE_MIB="${CHUNK_SIZE_MIB:-1900}"   # stay under 2 GB Telegram cap
 # TODO: e.g. STREAMERS="xqc pokimane"
 STREAMERS="${STREAMERS:-purplebixi}"
 
+# --- Distributed settings ---------------------------------------------------
+# This node's role: "orchestrator" or "worker"
+KICKARR_ROLE="${KICKARR_ROLE:-orchestrator}"
+
+# This node's name (defaults to hostname)
+WORKER_NAME="${WORKER_NAME:-$(hostname)}"
+
+# Orchestrator hostname/IP that workers SSH into to claim/report tasks
+ORCHESTRATOR_HOST="${ORCHESTRATOR_HOST:-localhost}"
+ORCHESTRATOR_USER="${ORCHESTRATOR_USER:-pi}"
+ORCHESTRATOR_PORT="${ORCHESTRATOR_PORT:-22}"
+ORCHESTRATOR_SSH_KEY="${ORCHESTRATOR_SSH_KEY:-$HOME/.ssh/id_ed25519}"
+
+# Comma-separated list of all nodes in the cluster (for leader election)
+NODE_HOSTS="${NODE_HOSTS:-$(hostname)}"
+
+# Per-node priority for leader election (lower = higher priority).
+# Set via env: NODE_PRIORITY_PI1=10 NODE_PRIORITY_PI2=20
+NODE_PRIORITY_DEFAULT="${NODE_PRIORITY_DEFAULT:-100}"
+
+# How many minutes before a leader heartbeat is considered stale
+HEARTBEAT_STALE_MIN="${HEARTBEAT_STALE_MIN:-10}"
+
+# State replication: which files to rsync from the leader
+STATE_DIR="${STATE_DIR:-$KICKARR_ROOT}"
+STATE_FILES="${STATE_FILES:-manifest.jsonl done.log fail.log queue.txt}"
+RSYNC_OPTS="${RSYNC_OPTS:--avz --delete --ignore-errors}"
+
 # Ensure directories exist
 mkdir -p "$STORAGE_DIR" "$CHUNKS_DIR" "$LOCKS_DIR"
 
 export \
-  KICKARR_ROOT \
+  KICKARR_ROOT KICKARR_ROLE WORKER_NAME \
   STORAGE_DIR CHUNKS_DIR LOCKS_DIR QUEUE_FILE DONE_LOG FAIL_LOG MANIFEST \
   TG_UPLOAD \
   TG_CHAT_ID TELEGRAM_API_ID TELEGRAM_API_HASH \
   MIN_FREE_GB CHUNK_SIZE_MIB \
-  STREAMERS
+  STREAMERS \
+  ORCHESTRATOR_HOST ORCHESTRATOR_USER ORCHESTRATOR_PORT ORCHESTRATOR_SSH_KEY \
+  NODE_HOSTS NODE_PRIORITY_DEFAULT HEARTBEAT_STALE_MIN \
+  STATE_DIR STATE_FILES RSYNC_OPTS

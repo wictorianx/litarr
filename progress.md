@@ -14,12 +14,20 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 - `extensions/telegram_notify.sh` — Telegram text notification add-on via Bot API. Wired into `scripts/notify.sh`.
 - `orchestrator/` — KickArr orchestration (assign, discover, report)
 
+## Distributed layer (2026-12-23)
+- `distributed/heartbeat.sh` — leader writes `.locks/leader.heartbeat` (cron)
+- `distributed/elect_leader.sh` — priority-based leader election, all nodes agree
+- `distributed/sync_state.sh` — rsync state files from leader (DB backup/replication)
+- `distributed/claim_task.sh` — worker claims task from orchestrator via SSH
+- `config.sh` — added `KICKARR_ROLE`, `WORKER_NAME`, `ORCHESTRATOR_HOST`, `NODE_HOSTS`, `NODE_PRIORITY_*`, `HEARTBEAT_STALE_MIN`, `STATE_DIR`, `STATE_FILES`
+
 ## Current state (2026-12-23)
 
 **Done**
 - Engine core routing/scheduling scaffolding
 - `scripts/discover.sh`, `download_one.sh`, `upload_one.sh`, `notify.sh`, `cleanup.sh`
 - `extensions/kick_discover.sh`, `extensions/telegram_notify.sh`
+- `distributed/heartbeat.sh`, `elect_leader.sh`, `sync_state.sh`, `claim_task.sh`
 - `config.sh` (runtime config, gitignored — not committed)
 - `README.md` — engine-focused docs, add-on reference
 - `progress.md` — this file
@@ -37,8 +45,9 @@ Litarr is a **thin, modular, distributed add-on engine**, not a monolith. The co
 1. Add `AGENTS.md` for litarr ✅ (done)
 2. `AGENTS.md` for tg_upload_stream ✅ (done)
 3. Add kick + telegram extensions ✅ (done)
-4. Consider adding a minimal smoke test or example usage
-5. Wire litarr into KickArr upload flow (if not already)
+4. Add distributed layer (leader election, state sync, task claiming) ✅ (done)
+5. Consider adding a minimal smoke test or example usage
+6. Wire litarr into KickArr upload flow (if not already)
 
 ## Related
 - `wictorianx/tg_upload_stream` — uploader add-on repo
