@@ -26,10 +26,12 @@ streamer_priority() {
 }
 
 already_known() {
-  local url="$1"
-  [[ -f "$DONE_LOG" ]] && grep -qxF "$url" "$DONE_LOG" && return 0
-  [[ -f "$MANIFEST" ]] && grep -qF "\"url\":\"$url\"" "$MANIFEST" && return 0
-  [[ -f "$QUEUE_FILE" ]] && grep -qxF "$url" "$QUEUE_FILE" && return 0
+  local vod_id="$1"
+  # Deduplicate by vod_id across all state files — Kick re-issues signed URLs
+  # for the same live VOD, so URL-based dedup fails.
+  [[ -f "$MANIFEST" ]] && grep -qF "\"id\":\"$vod_id\"" "$MANIFEST" && return 0
+  [[ -f "$DONE_LOG" ]] && grep -qF "\"id\":\"$vod_id\"" "$DONE_LOG" && return 0
+  [[ -f "$FAIL_LOG" ]] && grep -qF "\"id\":\"$vod_id\"" "$FAIL_LOG" && return 0
   return 1
 }
 
@@ -95,15 +97,16 @@ while IFS= read -r streamer; do
 
     # Skip live VODs mid-stream.
     # 1. Trust kick_discover's is_live flag if present.
-    # 2. Fallback: probe with yt-dlp --print is_live only if add-on didn't say.
+    # 2. Always probe with yt-dlp --print is_live (Kick live playlists may not set the flag).
+    # 3. Also treat live-video.net CDN URLs as live (Kick's live streaming domain).
     is_live="$is_live_addon"
-    if [[ -z "$is_live" ]]; then
-      probe="$(yt-dlp --no-playlist --print is_live --quiet "$vod_url" 2>/dev/null || true)"
-      case "$probe" in
-        True|true) is_live="true" ;;
-        *) is_live="false" ;;
-      esac
-    fi
+    probe="$(yt-dlp --no-playlist --print is_live --quiet "$vod_url" 2>/dev/null || true)"
+    case "$probe" in
+      True|true) is_live="true" ;;
+    esac
+    case "$vod_url" in
+      *live-video.net*|*playlist.live-video.net*) is_live="true" ;;
+    esac
 
     if [[ "$is_live" == "true" ]]; then
       echo "[$(now_ts)] skip live vod=$vod_id streamer=$streamer"
@@ -118,7 +121,7 @@ while IFS= read -r streamer; do
       continue
     fi
 
-    if already_known "$vod_url"; then
+    if already_known "$vod_id"; then
       continue
     fi
 
