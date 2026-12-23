@@ -33,10 +33,10 @@ jobs:
           sudo dpkg --add-architecture ${{ matrix.dpkg_arch }}
           if [ "${{ matrix.dpkg_arch }}" = "armhf" ]; then
             CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)
-            echo "deb http://ports.ubuntu.com/ubuntu-ports $CODENAME main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/armhf.list > /dev/null
+            echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $CODENAME main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/armhf.list > /dev/null
           fi
           sudo apt-get update
-          sudo apt-get install -y ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
+          sudo apt-get install -y --no-install-recommends ${{ matrix.apt_pkg }} libssl-dev:${{ matrix.dpkg_arch }}
 
       - name: Build ${{ matrix.name }}
         run: |
